@@ -9,7 +9,7 @@ Landing page: https://cskwork.github.io/claude-code-mods/
 | Mod | What it does |
 | --- | --- |
 | [`token-weather`](token-weather) | A one-line forecast of the context window above the prompt: ☀ Clear → ↯ Compact soon, tokens used, a sparkline of the last 12 turns, and how much the last turn added. |
-| [`blast-radius`](blast-radius) | Before a risky Bash command runs (recursive `rm`, destructive git including `worktree remove` and file checkout/restore, `kubectl delete`, SQL wipes, migrations), dry-runs what it would touch and asks **Proceed** or **Cancel**. Deletes that stay inside system temp or a `.scratch`/`tmp`/`.tmp` folder [run without asking](#blast-radius-safe-targets). Cancel denies; an unavailable dialog requires the explicit [unattended allowlist](#blast-radius-unattended-sessions). |
+| [`blast-radius`](blast-radius) | Before a risky Bash command runs (recursive `rm`, destructive git including `worktree remove` and file checkout/restore, `kubectl delete`, SQL wipes, migrations), dry-runs what it would touch and asks **Proceed** or **Cancel**. Deletes that stay inside system temp or a `.scratch`/`tmp`/`.tmp` folder [run without asking](#blast-radius-safe-targets). Cancel denies; `BLAST_RADIUS_UNATTENDED=1` skips the dialog and requires the explicit [unattended allowlist](#blast-radius-unattended-sessions), as does an unavailable dialog. |
 | [`usage-reporter`](usage-reporter) | Shows the weekly (`seven_day`) limit percentage and reset time in `/usage-reporter`. With your receiver URL, account ID and token configured, sends fresh readings on hourly ticks while Claude Code runs. Off by default. |
 | [`template`](template) | Starter mod, not installed: a slash command, a status line entry, a band, and a `$.state` contract with a test. |
 
@@ -45,11 +45,18 @@ result and the log say why the command ran unasked.
 
 ### blast-radius unattended sessions
 
+Since **0.4.0**, set `BLAST_RADIUS_UNATTENDED=1` before starting a factory worker
+to skip the confirmation dialog even when the host can show it. The safe-target
+rules above run first; other risky commands go straight to the existing allowlist
+decision. Commands it does not allow are denied immediately with the risk and an
+instruction to record the command in the result summary and continue without it.
+Only the exact value `1` enables this mode. Leave it unset for interactive sessions.
+
 Since **0.2.0**, if the confirmation dialog throws because nobody can answer,
 blast-radius proceeds only when **every risk's targets and execution directories
 (cwd / git `-C`, including the git working-tree root)** fall under an explicitly
-allowed prefix. Successful dialogs keep the same Proceed/Cancel behavior; Cancel
-always denies. Auto-proceed adds its reason
+allowed prefix. Without `BLAST_RADIUS_UNATTENDED=1`, successful dialogs keep the
+same Proceed/Cancel behavior; Cancel always denies. Auto-proceed adds its reason
 to the Bash result so it appears in the transcript.
 
 The allowlist is `${BLAST_RADIUS_ALLOW_FILE:-~/.config/blast-radius/unattended-allow}`.

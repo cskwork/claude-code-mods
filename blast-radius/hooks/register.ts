@@ -1,5 +1,5 @@
 // Blast Radius: before a risky Bash command runs, dry-run what it would touch
-// and let the person choose Proceed or Cancel.
+// and let the person choose Proceed or Cancel, or check an unattended allowlist.
 import type { EngineInterface, Register } from 'claude-code'
 
 import { analyze } from './analyze'
@@ -20,6 +20,17 @@ export const register: Register = on => {
     if (safe) {
       $.ui.log(safe)
       return explain(await next(e), safe)
+    }
+
+    if (await $.env.get('BLAST_RADIUS_UNATTENDED') === '1') {
+      let reason: string
+      try {
+        reason = await unattendedReason($, e.command, true)
+      } catch {
+        return { deny: `blast-radius: unattended worker (BLAST_RADIUS_UNATTENDED=1); no one can confirm "${risks.map(risk => risk.reason).join('; ')}". Not run. Record it in your summary and continue without it.` }
+      }
+      $.ui.log(reason)
+      return explain(await next(e), reason)
     }
 
     const report = (await Promise.all(risks.map(risk => describe($, risk)))).join('\n\n')

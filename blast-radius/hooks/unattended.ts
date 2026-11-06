@@ -153,7 +153,7 @@ function affectedScope(command: string, cwd: string, home: string) {
   return { paths: [...new Set(paths)], repositories: [...new Set(repositories)] }
 }
 
-export async function unattendedReason($: EngineInterface, command: string): Promise<string> {
+export async function unattendedReason($: EngineInterface, command: string, worker = false): Promise<string> {
   const [home, override, cwd] = await Promise.all([$.env.get('HOME'), $.env.get('BLAST_RADIUS_ALLOW_FILE'), $.session.cwd()])
   const file = override || '~/.config/blast-radius/unattended-allow'
   const allowFile = file === '~' || file.startsWith('~/') ? `${home ?? ''}${file.slice(1)}` : file
@@ -180,5 +180,6 @@ export async function unattendedReason($: EngineInterface, command: string): Pro
     const resolved = await canonical(path)
     if (!allowed.some(p => p === '/' || resolved === p || resolved.startsWith(`${p}/`))) throw new Error(`affected path is outside the unattended allowlist: ${path}`)
   }
-  return `blast-radius: auto-proceed because the confirmation dialog is unavailable and every affected path is under ${allowFile}`
+  const context = worker ? 'this is an unattended worker (BLAST_RADIUS_UNATTENDED=1)' : 'the confirmation dialog is unavailable'
+  return `blast-radius: auto-proceed because ${context} and every affected path is under ${allowFile}`
 }

@@ -1,6 +1,6 @@
 {
   "name": "blast-radius",
-  "version": "0.3.0",
-  "description": "Dry-runs risky Bash commands (recursive deletes, destructive git, kubectl delete, SQL wipes) and asks Proceed or Cancel first. Deletes inside system temp or .scratch/tmp/.tmp folders run without asking.",
+  "version": "0.4.0",
+  "description": "Previews risky Bash commands and asks Proceed or Cancel. BLAST_RADIUS_UNATTENDED=1 skips the dialog and requires an explicit directory allowlist. Deletes inside system temp or .scratch/tmp/.tmp folders run without asking.",
   "author": { "name": "cskwork" }
 }

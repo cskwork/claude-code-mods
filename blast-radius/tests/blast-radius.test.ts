@@ -44,6 +44,7 @@ describe('blast-radius hook', () => {
   const RM = { tool: 'Bash', command: 'rm -rf build', description: 'clean' } as const
 
   test('Proceed runs the command, with the dry run in the question', async ($, on) => {
+    mock.env(on, {})
     let asked = ''
     on('process.run', ($, e) => ({
       value: {
@@ -69,6 +70,7 @@ describe('blast-radius hook', () => {
   })
 
   test('Cancel denies the command', async ($, on) => {
+    mock.env(on, {})
     let didRun = false
     on('process.run', () => ({
       value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -93,13 +95,14 @@ const WORKTREE = `${ROOT}/worktrees/TICKET-1-viewer-api-stg`
 
 function unattended(on: On, options: {
   allow?: string; cwd?: string; file?: string; answer?: string; readError?: string
+  env?: Record<string, string>; onAsk?: () => void
   canonical?: (path: string) => string | undefined
   repositoryRoot?: string
   logs?: string[]
 } = {}) {
   let didRun = false
   const file = options.file ?? '/Users/agent/.config/blast-radius/unattended-allow'
-  mock.env(on, { HOME: '/Users/agent', ...(options.file ? { BLAST_RADIUS_ALLOW_FILE: options.file } : {}) })
+  mock.env(on, { HOME: '/Users/agent', ...(options.file ? { BLAST_RADIUS_ALLOW_FILE: options.file } : {}), ...options.env })
   on('session.cwd', () => ({ value: options.cwd ?? ROOT }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.log', ($, e) => { options.logs?.push(e.text); return { value: undefined } })
@@ -116,15 +119,70 @@ function unattended(on: On, options: {
       isStdoutTruncated: false, isStderrTruncated: false,
     } }
   })
-  on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => options.answer ? {
-    result: { questions: e.questions, answers: { [e.questions[0]?.question ?? '']: options.answer } },
-  } : { deny: 'no one to ask' })
+  on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
+    options.onAsk?.()
+    return options.answer ? {
+      result: { questions: e.questions, answers: { [e.questions[0]?.question ?? '']: options.answer } },
+    } : { deny: 'no one to ask' }
+  })
   on('tool.call', { tool: 'Bash' }, () => {
     didRun = true
     return { result: { stdout: 'command ran', stderr: '', interrupted: false } }
   })
   return () => didRun
 }
+
+describe('explicit unattended worker', () => {
+  test('an allowlisted command proceeds without asking even when the host has a dialog', async ($, on) => {
+    let asks = 0
+    const didRun = unattended(on, {
+      env: { BLAST_RADIUS_UNATTENDED: '1' }, answer: 'Cancel', onAsk: () => asks++,
+    })
+    const ran = await $.tool.call({ tool: 'Bash', command: 'git reset --hard' })
+    expect(asks).toBe(0)
+    expect(didRun()).toBe(true)
+    expect(ran.deny).toBeUndefined()
+    expect(ran.result?.stdout).toContain('auto-proceed')
+    expect(ran.result?.stdout).toContain('BLAST_RADIUS_UNATTENDED=1')
+  })
+
+  test('a command outside the allowlist denies without asking or running', async ($, on) => {
+    let asks = 0
+    const didRun = unattended(on, {
+      env: { BLAST_RADIUS_UNATTENDED: '1' }, allow: '/other-owned\n',
+      answer: 'Proceed', onAsk: () => asks++,
+    })
+    const ran = await $.tool.call({ tool: 'Bash', command: 'git reset --hard' })
+    expect(asks).toBe(0)
+    expect(didRun()).toBe(false)
+    expect(ran.deny).toBe('blast-radius: unattended worker (BLAST_RADIUS_UNATTENDED=1); no one can confirm "git reset --hard discards every uncommitted change". Not run. Record it in your summary and continue without it.')
+  })
+
+  for (const target of ['/tmp/worker-build', `${ROOT}/.scratch/worker-build`]) {
+    test(`temp/scratch rules still run before the allowlist: ${target}`, async ($, on) => {
+      const state = safeTargets(on, { env: { BLAST_RADIUS_UNATTENDED: '1' } })
+      const ran = await $.tool.call({ tool: 'Bash', command: `rm -rf ${target}` })
+      expect(state.asked).toBe(false)
+      expect(state.didRun).toBe(true)
+      expect(ran.deny).toBeUndefined()
+      expect(ran.result?.stdout).toContain('auto-proceed')
+    })
+  }
+
+  for (const value of [undefined, '0', 'true']) {
+    test(`a worker flag other than 1 still asks: ${value}`, async ($, on) => {
+      let asks = 0
+      const didRun = unattended(on, {
+        env: value === undefined ? {} : { BLAST_RADIUS_UNATTENDED: value },
+        answer: 'Cancel', onAsk: () => asks++, readError: 'allowlist must not be read',
+      })
+      const ran = await $.tool.call({ tool: 'Bash', command: 'git reset --hard' })
+      expect(asks).toBe(1)
+      expect(didRun()).toBe(false)
+      expect(ran.deny).toContain('cancelled')
+    })
+  }
+})
 
 describe('unattended allowlist', () => {
   test('worktree removal checks both the repository and the target and explains auto-proceed', async ($, on) => {

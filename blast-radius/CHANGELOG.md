@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 - 2026-11-06
+
+- Skip the Proceed/Cancel question when `BLAST_RADIUS_UNATTENDED=1`, even on
+  hosts that can show it. Five factory workers stalled between 2026-10-26 and
+  2026-11-05 waiting for answers and ended as `OUTPUT_SCHEMA_FAILED`.
+- Apply the existing unattended allowlist immediately. If it does not allow the
+  command, deny with the risk and tell the agent to record it in its result
+  summary and continue without it. System temp and `.scratch`/`tmp`/`.tmp`
+  deletes still qualify first; interactive sessions keep Proceed/Cancel behavior.
+
 ## 0.3.0 - 2026-10-29
 
 - Run recursive deletes without the Proceed/Cancel question when every risk in the
