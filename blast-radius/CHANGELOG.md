@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 - 2026-12-03
+
+- Run `git worktree remove <path>` without the Proceed/Cancel question when every
+  risk in the command is such a removal, none uses `-f`/`--force`, and each path
+  resolves (through `realpath`) to a linked worktree that
+  `git worktree list --porcelain` registers for that repository. Without
+  `--force`, git refuses to remove a worktree with modified or untracked files,
+  so only ignored files can be lost. The Bash result and the log say why it ran
+  unasked. `git -C repo worktree remove ../repo-feature` (a sibling worktree)
+  qualifies; before, interactive sessions asked for every worktree removal.
+- `--force`, the main worktree, unlisted or missing paths, unknown variables,
+  substitutions, pipes, and any other command in the same chain (even
+  `git branch -d`) keep the question, because a command such as `git checkout -f`
+  could empty the worktree first. `BLAST_RADIUS_UNATTENDED=1` workers keep the
+  unattended allowlist for worktree removal.
+
 ## 0.4.0 - 2026-11-06
 
 - Skip the Proceed/Cancel question when `BLAST_RADIUS_UNATTENDED=1`, even on

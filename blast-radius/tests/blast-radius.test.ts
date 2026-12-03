@@ -443,3 +443,96 @@ describe('safe targets', () => {
     })
   }
 })
+
+const MAIN = `${ROOT}/aidt-content-forge`
+const LINKED = [`${MAIN}/.worktrees/feat-a`, `${ROOT}/aidt-content-forge-feat-b`]
+
+function worktreeTargets(on: On, options: { logs?: string[]; list?: string[]; env?: Record<string, string> } = {}) {
+  const state = { asked: false, didRun: false }
+  const exists = new Set([ROOT, MAIN, ...LINKED, `${ROOT}/unregistered`])
+  mock.env(on, { HOME: '/Users/agent', ...options.env })
+  on('session.cwd', () => ({ value: MAIN }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.log', ($, e) => { options.logs?.push(e.text); return { value: undefined } })
+  on('fs.read', () => ({ deny: 'worktree removal must not need the unattended allowlist' }))
+  on('process.run', ($, e) => {
+    const out = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv[0] === 'realpath') {
+      const path = e.argv[e.argv.length - 1]!.split('/').reduce<string[]>((acc, c) => (c === '..' ? acc.slice(0, -1) : c && c !== '.' ? [...acc, c] : acc), []).join('/')
+      return exists.has(`/${path}`) ? out(0, `/${path}\n`) : out(1, '')
+    }
+    if (e.argv.join(' ') === 'git worktree list --porcelain')
+      return out(0, (options.list ?? [MAIN, ...LINKED]).map(p => `worktree ${p}\nHEAD abc\nbranch refs/heads/x\n`).join('\n'))
+    return out(0, '')
+  })
+  on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
+    state.asked = true
+    return { result: { questions: e.questions, answers: { [e.questions[0]?.question ?? '']: 'Cancel' } } }
+  })
+  on('tool.call', { tool: 'Bash' }, () => {
+    state.didRun = true
+    return { result: { stdout: 'command ran', stderr: '', interrupted: false } }
+  })
+  return state
+}
+
+describe('linked worktree removal', () => {
+  test('a plain remove of a registered linked worktree runs without asking, and the reason is shown', async ($, on) => {
+    const logs: string[] = []
+    const state = worktreeTargets(on, { logs })
+    const ran = await $.tool.call({ tool: 'Bash', command: 'git worktree remove .worktrees/feat-a' })
+    expect(state.asked).toBe(false)
+    expect(state.didRun).toBe(true)
+    expect(ran.result?.stdout).toContain('auto-proceed')
+    expect(ran.result?.stdout).toContain(LINKED[0]!)
+    expect(logs[0]).toContain('auto-proceed')
+  })
+
+  const auto = [
+    ['a sibling worktree through git -C', `git -C ${MAIN} worktree remove ../aidt-content-forge-feat-b`],
+    ['a sibling worktree after cd, with --', `cd ${MAIN} && git worktree remove -- ${LINKED[1]}`],
+    ['two worktrees through a variable', `R=${MAIN}; git -C "$R" worktree remove .worktrees/feat-a; git -C "$R" worktree remove ../aidt-content-forge-feat-b`],
+  ]
+  for (const [name, command] of auto) {
+    test(`proceeds without asking: ${name}`, async ($, on) => {
+      const state = worktreeTargets(on)
+      const ran = await $.tool.call({ tool: 'Bash', command: command! })
+      expect(state.asked).toBe(false)
+      expect(ran.result?.stdout).toContain('auto-proceed')
+    })
+  }
+
+  const asks = [
+    ['--force', 'git worktree remove --force .worktrees/feat-a'],
+    ['-f', 'git worktree remove -f .worktrees/feat-a'],
+    ['the main worktree', `git -C ${LINKED[0]} worktree remove ${MAIN}`],
+    ['an unregistered folder', `git worktree remove ${ROOT}/unregistered`],
+    ['a missing path', 'git worktree remove ../gone'],
+    ['a mix with rm -rf', 'git worktree remove .worktrees/feat-a && rm -rf build'],
+    ['a mix with a risky git command', 'git worktree remove .worktrees/feat-a; git branch -D feat-a'],
+    ['a command substitution', 'git worktree remove "$(ls -d .worktrees/*)"'],
+    ['a pipe', 'git worktree remove .worktrees/feat-a | cat'],
+    ['an unknown variable', 'git worktree remove $W'],
+    ['another command in the chain', 'npm run build && git worktree remove .worktrees/feat-a'],
+    ['a worktree move first', 'git worktree move .worktrees/feat-a ../x; git worktree remove ../x'],
+    ['a forced checkout that empties it first', 'git -C .worktrees/feat-a add -A && git -C .worktrees/feat-a checkout -f && git worktree remove .worktrees/feat-a'],
+    ['a safe-looking git command after it', 'git worktree remove .worktrees/feat-a && git branch -d feat-a'],
+  ]
+  for (const [name, command] of asks) {
+    test(`still asks: ${name}`, async ($, on) => {
+      const state = worktreeTargets(on)
+      const ran = await $.tool.call({ tool: 'Bash', command: command! })
+      expect(state.asked).toBe(true)
+      expect(state.didRun).toBe(false)
+      expect(ran.deny).toContain('cancelled')
+    })
+  }
+
+  test('an unattended worker keeps the allowlist for worktree removal', async ($, on) => {
+    const state = worktreeTargets(on, { env: { BLAST_RADIUS_UNATTENDED: '1' } })
+    const ran = await $.tool.call({ tool: 'Bash', command: 'git worktree remove .worktrees/feat-a' })
+    expect(state.asked).toBe(false)
+    expect(state.didRun).toBe(false)
+    expect(ran.deny).toContain('unattended worker')
+  })
+})

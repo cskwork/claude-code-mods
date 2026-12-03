@@ -6,7 +6,7 @@ type Segment = { words: string[]; after?: string }
 
 // A deliberately small shell subset. Never run the command to expand it: an
 // unsupported construct must keep the human-confirmation requirement.
-function segments(command: string): Segment[] {
+export function segments(command: string): Segment[] {
   const result: Segment[] = []
   let words: string[] = []
   let word = ''
@@ -47,7 +47,7 @@ function segments(command: string): Segment[] {
   return result
 }
 
-function expand(raw: string, variables: Map<string, string>, home: string): string {
+export function expand(raw: string, variables: Map<string, string>, home: string): string {
   let value = ''
   let quote = ''
   for (let i = 0; i < raw.length; i++) {
@@ -76,7 +76,7 @@ function expand(raw: string, variables: Map<string, string>, home: string): stri
   return value
 }
 
-function absolute(path: string, cwd: string): string {
+export function absolute(path: string, cwd: string): string {
   if (!path || /[$~\n\r\0]/.test(path) || path.startsWith(':')) throw new Error('unresolvable affected path')
   return path.startsWith('/') ? path : `${cwd}/${path}`
 }

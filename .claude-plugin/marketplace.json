@@ -13,7 +13,7 @@
     {
       "name": "blast-radius",
       "source": "./blast-radius",
-      "description": "Previews risky Bash commands and asks Proceed or Cancel; temp and scratch-folder deletes run unasked. BLAST_RADIUS_UNATTENDED=1 skips the dialog and requires an explicit directory allowlist."
+      "description": "Previews risky Bash commands and asks Proceed or Cancel; temp and scratch-folder deletes and plain linked-worktree removal run unasked. BLAST_RADIUS_UNATTENDED=1 skips the dialog and requires an explicit directory allowlist."
     },
     {
       "name": "usage-reporter",
