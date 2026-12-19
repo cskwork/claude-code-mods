@@ -20,6 +20,83 @@ describe('analyze', () => {
     expect(analyze('git clean -fdx')[0]?.checks[0]?.argv).toEqual(['git', 'clean', '-n', '-d', '-x'])
     expect(analyze('git -C repo push --force origin main')[0]?.checks[0]?.cwd).toBe('repo')
     expect(analyze('git branch -D old')[0]?.checks[0]?.argv).toEqual(['git', 'log', '--oneline', 'old', '--not', '--remotes'])
+    expect(analyze('git branch -D old')[0]?.reason).toBe('Force-deleting branch old')
+    expect(analyze('git branch -d old')[0]?.reason).toBe('Deleting branch old')
+    expect(analyze('git branch --delete a b')[0]?.reason).toBe('Deleting branch a b')
+    expect(analyze('git branch -rd origin/old')[0]?.reason).toBe('Deleting branch origin/old')
+    expect(analyze('git push origin --delete feat')[0]?.reason).toBe('Deleting remote branch feat on origin')
+    expect(analyze('git push origin :feat')[0]?.checks[0]?.argv).toEqual(['git', 'log', '--oneline', '-5', 'origin/feat'])
+    expect(analyze('git push origin HEAD:main')).toEqual([])
+    // Abbreviated long options, bundled short flags, quotes, global options and wrappers do not hide a branch deletion.
+    // Wherever the git word sits, and however the option is spelled, a branch deletion is a risk.
+    for (const command of [
+      'git branch --del b1', 'git branch --d b1', 'git -c a=b branch -D b1', 'env git branch -D b1', '/usr/bin/git branch -d b1',
+      'GIT_DIR=.git command git branch -d b1', 'sudo -u bob git branch -D b1', 'nice -n 10 git branch -D b1', 'env -u FOO git branch -D b1',
+      '/usr/bin/env git branch -D b1', '\\git branch -D b1', `'git' branch -D b1`, `bash -c 'git branch -D b1'`, '(git branch -D b1)',
+      'for b in b1; do git branch -D b1; done', 'if true; then git branch -D b1; fi', 'git branch --merged | grep b1 | xargs git branch -d b1',
+    ])
+      expect(analyze(command).map(r => r.reason)).toContainEqual(expect.stringMatching(/^(Force-d|D)eleting branch b1$/))
+    for (const command of ['git push -df origin x', 'git push origin --del x', `git push origin ':x'`, 'git push origin +:x', 'git push -o ci.skip origin --delete x', 'git push --receive-pack=/x origin :x'])
+      expect(analyze(command)[0]?.reason).toBe('Deleting remote branch x on origin')
+    expect(analyze('git branch -M a main')[0]?.reason).toBe('Replacing branch a main')
+    expect(analyze('git branch -f main HEAD~3')[0]?.reason).toBe('Replacing branch main HEAD~3')
+    expect(analyze(`git -c 'alias.nuke=branch -D' nuke x`)[0]?.reason).toContain('alias')
+    expect(analyze('printf "delete refs/heads/x\\n" | git update-ref --stdin')[0]?.reason).toBe('git update-ref --stdin can delete any ref')
+    expect(analyze('gh pr merge 12 --squash --delete-branch')[0]?.reason).toContain('gh pr merge --delete-branch')
+    expect(analyze('gh api -X DELETE repos/o/r/git/refs/heads/x')[0]?.reason).toBe('gh api deletes a ref on GitHub')
+    expect(analyze('git -C repo branch -d old').length).toBe(1)
+    expect(analyze('gh pr merge 12 --squash')).toEqual([])
+    for (const command of ['gh pr close 12 -d', 'gh pr close 12 --delete-branch', 'gh pr merge 12 --delete-branch=true'])
+      expect(analyze(command)[0]?.reason).toContain('--delete-branch')
+    expect(analyze('gh pr merge 12 --delete-branch=false')).toEqual([])
+    expect(analyze('gh api -X=DELETE repos/o/r/git/refs/heads/x')[0]?.reason).toBe('gh api deletes a ref on GitHub')
+    for (const command of ['gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/feat', 'gh api -X DELETE "repos/{owner}/{repo}/git/refs/heads/feat"'])
+      expect(analyze(command)[0]?.reason).toBe('gh api deletes a ref on GitHub')
+    for (const command of ['git checkout -B main origin/main', 'git switch -C main', 'git switch --force-create main', 'git switch --force-create=main'])
+      expect(analyze(command)[0]?.reason).toBe('Replacing branch main')
+    expect(analyze('git checkout -b feat && git switch -c other')).toEqual([])
+    // Redirects and command substitutions are no branch names.
+    expect(analyze('git push origin --delete feat 2>&1 | tail -3')[0]?.reason).toBe('Deleting remote branch feat on origin')
+    expect(analyze('git push origin $(git branch --show-current) --delete')[0]?.reason).toBe('Deleting remote branch named by a command on origin')
+    expect(analyze('git branch -d old 2>/dev/null')[0]?.reason).toBe('Deleting branch old')
+    expect(analyze('git branch -D foo > /tmp/log').map(r => r.reason)).toEqual(['Force-deleting branch foo'])
+    expect(analyze('git branch -D `git branch --merged`').map(r => r.reason)).toEqual(['Force-deleting branch'])
+    expect(analyze('git checkout -Bfoo')[0]?.reason).toBe('Replacing branch foo')
+    // An option-looking name never reaches the dry run, which runs before the question.
+    for (const command of ['git checkout -B --output=/tmp/x', 'git switch -C --output=/tmp/x']) {
+      expect(analyze(command)[0]?.reason).toBe('Replacing branch')
+      expect(analyze(command)[0]?.checks).toEqual([])
+    }
+    expect(analyze('git switch --force other')).toEqual([])
+    expect(analyze('git push --repo=--output=/tmp/x --delete y')[0]?.checks).toEqual([])
+    expect(analyze('git push --repo --output=/tmp/x --prune')[0]?.checks).toEqual([])
+    expect(analyze('git switch --force-c main')[0]?.reason).toBe('Replacing branch main')
+    // An alias set in the same command, in any form, asks.
+    for (const command of [`git config alias.rmb "branch -D" && git rmb main`, 'V=x git --config-env alias.rmb=V rmb main', 'git --config-env=alias.rmb=V rmb main',
+      `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.rmb GIT_CONFIG_VALUE_0='branch -D' git rmb main`])
+      expect(analyze(command).map(r => r.reason)).toContain('git runs an alias defined in the command, which blast-radius cannot read')
+    expect(analyze('git branch --merged | xargs -I{} git push origin :{}')[0]?.reason).toContain('Deleting remote branch')
+    // A value word of a branch option is no flag.
+    expect(analyze('git branch --sort -committerdate')).toEqual([])
+    expect(analyze('git branch --abbrev -D foo')[0]?.reason).toBe('Force-deleting branch foo')
+    expect(analyze('git branch --abbrev --delete foo')[0]?.reason).toBe('Deleting branch foo')
+    expect(analyze('git --attr-source HEAD branch -D foo')[0]?.reason).toBe('Force-deleting branch foo')
+    expect(analyze('git --attr-source HEAD push origin :foo')[0]?.reason).toBe('Deleting remote branch foo on origin')
+    expect(analyze('git --shallow-file x branch -D foo')[0]?.reason).toBe('Force-deleting branch foo')
+    for (const cmd of ['git branch --sort --sort -D foo', 'git branch --format --format -D foo', 'git branch --format --sort -D foo', 'bash -c "git branch --sort --sort -D foo"'])
+      expect(analyze(cmd)[0]?.reason).toBe('Force-deleting branch foo')
+    expect(analyze('git branch --format x -D foo')[0]?.reason).toBe('Force-deleting branch foo')
+    expect(analyze('git branch -D -- --sort foo')[0]?.reason).toBe('Force-deleting branch foo')
+    expect(analyze('git branch -D --end-of-options --sort foo')[0]?.reason).toBe('Force-deleting branch foo')
+    expect(analyze('git branch --format %(refname) -d old')[0]?.reason).toBe('Deleting branch old')
+    expect(analyze('git branch -m old new && git branch --format=%(refname)')).toEqual([])
+    // A wrapper changes nothing for rm, as before.
+    expect(analyze('nohup rm -rf build')).toEqual([])
+    expect(analyze(`git push --prune origin 'refs/heads/*:refs/heads/*'`)[0]?.checks[0]?.argv).toEqual(['git', 'branch', '-r', '--list', 'origin/*'])
+    expect(analyze('git push --mirror backup')[0]?.reason).toContain('Deleting remote branches on backup')
+    expect(analyze('git update-ref -d refs/heads/x')[0]?.reason).toBe('Deleting ref refs/heads/x')
+    expect(analyze('git push --dry-run -u origin feature-d')).toEqual([])
+    expect(analyze('git branch --show-current && git branch -vv')).toEqual([])
     expect(analyze('git restore --staged a.ts')).toEqual([])
     expect(analyze('git -C repo worktree remove ../old')[0]?.checks[0]).toEqual({ label: 'worktrees', argv: ['git', 'worktree', 'list', '--porcelain'], cwd: 'repo' })
     expect(analyze('git checkout origin/dev -- src/a.ts')[0]?.reason).toContain('overwrites')
@@ -230,6 +307,9 @@ describe('unattended allowlist', () => {
     ['migration has no filesystem scope', 'npx prisma migrate deploy'],
     ['cluster deletion has no filesystem scope', 'kubectl delete pod worker'],
     ['force push has remote scope', `git -C ${REPO} push --force origin main`],
+    ['remote branch deletion has remote scope', `git -C ${REPO} push origin --delete old`],
+    ['branch deletion is never automatic', `git -C ${REPO} branch -d old`],
+    ['forced branch deletion is never automatic', `git -C ${REPO} branch -D old`],
     ['every risk must qualify', `rm -rf ${ROOT}/old; mysql -e "TRUNCATE TABLE users"`],
   ]
   for (const [name, command] of denied) {
@@ -447,7 +527,9 @@ describe('safe targets', () => {
 const MAIN = `${ROOT}/aidt-content-forge`
 const LINKED = [`${MAIN}/.worktrees/feat-a`, `${ROOT}/aidt-content-forge-feat-b`]
 
-function worktreeTargets(on: On, options: { logs?: string[]; list?: string[]; env?: Record<string, string> } = {}) {
+type WorktreeOptions = { logs?: string[]; list?: string[]; env?: Record<string, string>; locked?: string[]; dirty?: string[]; submodules?: string[]; detached?: string[]; orphaned?: string[] }
+
+function worktreeTargets(on: On, options: WorktreeOptions = {}) {
   const state = { asked: false, didRun: false }
   const exists = new Set([ROOT, MAIN, ...LINKED, `${ROOT}/unregistered`])
   mock.env(on, { HOME: '/Users/agent', ...options.env })
@@ -462,7 +544,14 @@ function worktreeTargets(on: On, options: { logs?: string[]; list?: string[]; en
       return exists.has(`/${path}`) ? out(0, `/${path}\n`) : out(1, '')
     }
     if (e.argv.join(' ') === 'git worktree list --porcelain')
-      return out(0, (options.list ?? [MAIN, ...LINKED]).map(p => `worktree ${p}\nHEAD abc\nbranch refs/heads/x\n`).join('\n'))
+      return out(0, (options.list ?? [MAIN, ...LINKED]).map(p => `worktree ${p}\nHEAD abc\n${options.detached?.includes(p) ? 'detached' : 'branch refs/heads/x'}\n${options.locked?.includes(p) ? 'locked in use\n' : ''}`).join('\n'))
+    const at = e.init?.cwd ?? ''
+    if (e.argv.join(' ') === 'git status --porcelain --untracked-files=all --ignore-submodules=none')
+      return out(0, options.dirty?.includes(at) ? ' M src/a.ts\n?? notes.md\n' : '')
+    if (e.argv.join(' ') === 'git submodule status')
+      return out(0, options.submodules?.includes(at) ? ' 74bb467 sub (heads/main)\n' : '')
+    if (e.argv.join(' ') === 'git for-each-ref --count=1 --contains HEAD --format=%(refname) refs/heads refs/remotes refs/tags')
+      return out(0, options.orphaned?.includes(at) ? '' : 'refs/heads/x\n')
     return out(0, '')
   })
   on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
@@ -492,6 +581,12 @@ describe('linked worktree removal', () => {
     ['a sibling worktree through git -C', `git -C ${MAIN} worktree remove ../aidt-content-forge-feat-b`],
     ['a sibling worktree after cd, with --', `cd ${MAIN} && git worktree remove -- ${LINKED[1]}`],
     ['two worktrees through a variable', `R=${MAIN}; git -C "$R" worktree remove .worktrees/feat-a; git -C "$R" worktree remove ../aidt-content-forge-feat-b`],
+    ['--force on a clean worktree', 'git worktree remove --force .worktrees/feat-a'],
+    ['-f after --, with output filters', `git -C ${MAIN} worktree remove -f -- ${LINKED[1]} 2>&1 | tail -3`],
+    ['a final pipe into cat', 'git worktree remove .worktrees/feat-a; git worktree remove ../aidt-content-forge-feat-b 2>/dev/null | cat'],
+    ['final pipes into head and tail', 'git worktree remove .worktrees/feat-a 2>&1 | head -n 5 | tail -1'],
+    ['prune and list around it', 'git worktree prune -v && git worktree remove .worktrees/feat-a && git worktree list --porcelain'],
+    ['a relative cd without CDPATH', 'cd .worktrees && git worktree remove feat-a'],
   ]
   for (const [name, command] of auto) {
     test(`proceeds without asking: ${name}`, async ($, on) => {
@@ -503,15 +598,24 @@ describe('linked worktree removal', () => {
   }
 
   const asks = [
-    ['--force', 'git worktree remove --force .worktrees/feat-a'],
-    ['-f', 'git worktree remove -f .worktrees/feat-a'],
     ['the main worktree', `git -C ${LINKED[0]} worktree remove ${MAIN}`],
+    ['--force on the main worktree', `git -C ${LINKED[0]} worktree remove --force ${MAIN}`],
     ['an unregistered folder', `git worktree remove ${ROOT}/unregistered`],
     ['a missing path', 'git worktree remove ../gone'],
     ['a mix with rm -rf', 'git worktree remove .worktrees/feat-a && rm -rf build'],
     ['a mix with a risky git command', 'git worktree remove .worktrees/feat-a; git branch -D feat-a'],
     ['a command substitution', 'git worktree remove "$(ls -d .worktrees/*)"'],
-    ['a pipe', 'git worktree remove .worktrees/feat-a | cat'],
+    ['a pipe into a shell', 'git worktree remove .worktrees/feat-a | sh'],
+    ['a pipe into tee', 'git worktree remove .worktrees/feat-a | tee log.txt'],
+    ['a filter-looking word inside quotes', `git worktree remove "${LINKED[0]} | cat"`],
+    ['an or-chain', 'git worktree remove .worktrees/feat-a || true'],
+    ['an output redirect to a file', 'git worktree remove .worktrees/feat-a > removed.txt'],
+    ['a doubled force flag', 'git worktree remove -ff .worktrees/feat-a'],
+    ['a filter pipe before another command', 'git worktree remove .worktrees/feat-a | cat; git worktree remove ../aidt-content-forge-feat-b'],
+    ['a cd that a pipe runs in a subshell', `cd ${ROOT} | cat && git worktree remove -f aidt-content-forge-feat-b`],
+    ['a redirect-looking word after an escaped space', 'git worktree remove -f .worktrees/feat-a\\ 2>/dev/null'],
+    ['a branch deletion inside quotes', `git worktree remove .worktrees/feat-a && echo 'git branch -D feat-a'`],
+    ['a branch deletion through xargs after it', 'git worktree remove .worktrees/feat-a; git branch --merged | xargs git branch -d'],
     ['an unknown variable', 'git worktree remove $W'],
     ['another command in the chain', 'npm run build && git worktree remove .worktrees/feat-a'],
     ['a worktree move first', 'git worktree move .worktrees/feat-a ../x; git worktree remove ../x'],
@@ -528,11 +632,53 @@ describe('linked worktree removal', () => {
     })
   }
 
-  test('an unattended worker keeps the allowlist for worktree removal', async ($, on) => {
-    const state = worktreeTargets(on, { env: { BLAST_RADIUS_UNATTENDED: '1' } })
+  for (const [name, command, options] of [
+    ['--force on a worktree with uncommitted work', 'git worktree remove --force .worktrees/feat-a', { dirty: [LINKED[0]!] }],
+    ['a plain remove of a worktree with uncommitted work (status settings can hide untracked files from git)', 'git worktree remove .worktrees/feat-a', { dirty: [LINKED[0]!] }],
+    ['--force on a locked worktree', 'git worktree remove -f .worktrees/feat-a', { locked: [LINKED[0]!] }],
+    ['--force on a worktree with submodules', 'git worktree remove -f .worktrees/feat-a', { submodules: [LINKED[0]!] }],
+    ['a detached worktree whose commits no branch or tag holds', 'git worktree remove .worktrees/feat-a', { detached: [LINKED[0]!], orphaned: [LINKED[0]!] }],
+    ['a word that ends another worktree path, which git removes first', 'git worktree remove .worktrees/feat-a', { list: [MAIN, ...LINKED, `${ROOT}/other/.worktrees/feat-a`] }],
+    ['a worktree inside the one removed', 'git worktree remove .worktrees/feat-a', { list: [MAIN, ...LINKED, `${LINKED[0]}/.worktrees/sub`] }],
+    ['a relative cd while CDPATH is set', 'cd .worktrees && git worktree remove feat-a', { env: { CDPATH: '/elsewhere' } }],
+  ] as [string, string, WorktreeOptions][]) {
+    test(`still asks: ${name}`, async ($, on) => {
+      const state = worktreeTargets(on, options)
+      const ran = await $.tool.call({ tool: 'Bash', command })
+      expect(state.asked).toBe(true)
+      expect(state.didRun).toBe(false)
+      expect(ran.deny).toContain('cancelled')
+    })
+  }
+
+  test('a detached worktree whose commits a branch holds is removed without asking', async ($, on) => {
+    const state = worktreeTargets(on, { detached: [LINKED[0]!] })
     const ran = await $.tool.call({ tool: 'Bash', command: 'git worktree remove .worktrees/feat-a' })
+    expect(state.asked).toBe(false)
+    expect(ran.result?.stdout).toContain('auto-proceed')
+  })
+
+  test('an unattended worker removes a clean linked worktree without the allowlist', async ($, on) => {
+    const state = worktreeTargets(on, { env: { BLAST_RADIUS_UNATTENDED: '1' } })
+    const ran = await $.tool.call({ tool: 'Bash', command: 'git worktree remove --force .worktrees/feat-a 2>&1 | tail -2' })
+    expect(state.asked).toBe(false)
+    expect(state.didRun).toBe(true)
+    expect(ran.result?.stdout).toContain('auto-proceed')
+  })
+
+  test('an unattended worker removing a worktree with work in it is denied, not asked', async ($, on) => {
+    const state = worktreeTargets(on, { env: { BLAST_RADIUS_UNATTENDED: '1' }, dirty: [LINKED[0]!] })
+    const ran = await $.tool.call({ tool: 'Bash', command: 'git worktree remove --force .worktrees/feat-a' })
     expect(state.asked).toBe(false)
     expect(state.didRun).toBe(false)
     expect(ran.deny).toContain('unattended worker')
+  })
+
+  test('a worktree remove chained with a branch delete keeps the question', async ($, on) => {
+    const state = worktreeTargets(on)
+    const ran = await $.tool.call({ tool: 'Bash', command: 'git worktree remove .worktrees/feat-a | tail -2; git branch -d feat-a' })
+    expect(state.asked).toBe(true)
+    expect(state.didRun).toBe(false)
+    expect(ran.deny).toContain('Deleting branch feat-a')
   })
 })

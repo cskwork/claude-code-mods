@@ -127,7 +127,8 @@ function affectedScope(command: string, cwd: string, home: string) {
     paths.push(at)
     repositories.push(at)
     const [sub, ...opts] = args
-    if (sub === 'push') throw new Error('force push has remote scope')
+    if (sub === 'push') throw new Error('push has remote scope')
+    if (sub === 'branch') throw new Error('branch deletion is never automatic')
     if (sub === 'worktree') {
       const targets = opts.slice(1).filter(o => !o.startsWith('-'))
       if (targets.length !== 1 || opts.slice(1).some(o => o.startsWith('-') && !['--', '-f', '--force'].includes(o))) throw new Error('unresolvable worktree target')
@@ -145,7 +146,7 @@ function affectedScope(command: string, cwd: string, home: string) {
         } else if (sub !== 'checkout' || separator < 0) targets.push(opt)
       }
       paths.push(...targets.map(p => absolute(p, at)))
-    } else if (!['reset', 'branch', 'stash'].includes(sub!)) {
+    } else if (!['reset', 'stash'].includes(sub!)) {
       throw new Error('risk has no bounded filesystem scope')
     }
   }

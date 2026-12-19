@@ -1,7 +1,7 @@
 // Blast Radius: before a risky Bash command runs, dry-run what it would touch
 // and let the person choose Proceed or Cancel, or check an unattended allowlist.
-// Temp/scratch deletes, and outside unattended workers plain removal of a linked
-// git worktree, run unasked.
+// Temp/scratch deletes and removal of a linked git worktree that holds no
+// uncommitted work run unasked, for unattended workers too. Branch deletion never does.
 import type { EngineInterface, Register } from 'claude-code'
 
 import { analyze } from './analyze'
@@ -20,7 +20,7 @@ export const register: Register = on => {
     if (risks.length === 0) return next(e)
 
     const worker = await $.env.get('BLAST_RADIUS_UNATTENDED') === '1'
-    const safe = (await safeReason($, e.command, risks)) ?? (worker ? undefined : await worktreeReason($, e.command, risks))
+    const safe = (await safeReason($, e.command, risks)) ?? (await worktreeReason($, e.command, risks))
     if (safe) {
       $.ui.log(safe)
       return explain(await next(e), safe)

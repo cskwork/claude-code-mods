@@ -9,7 +9,7 @@ Landing page: https://cskwork.github.io/claude-code-mods/
 | Mod | What it does |
 | --- | --- |
 | [`token-weather`](token-weather) | A one-line forecast of the context window above the prompt: ☀ Clear → ↯ Compact soon, tokens used, a sparkline of the last 12 turns, and how much the last turn added. |
-| [`blast-radius`](blast-radius) | Before a risky Bash command runs (recursive `rm`, destructive git including `worktree remove` and file checkout/restore, `kubectl delete`, SQL wipes, migrations), dry-runs what it would touch and asks **Proceed** or **Cancel**. Deletes that stay inside system temp or a `.scratch`/`tmp`/`.tmp` folder [run without asking](#blast-radius-safe-targets), and so does a plain [`git worktree remove` of a linked worktree](#blast-radius-linked-worktree-removal). Cancel denies; `BLAST_RADIUS_UNATTENDED=1` skips the dialog and requires the explicit [unattended allowlist](#blast-radius-unattended-sessions), as does an unavailable dialog. |
+| [`blast-radius`](blast-radius) | Before a risky Bash command runs (recursive `rm`, destructive git including `worktree remove` and file checkout/restore, `kubectl delete`, SQL wipes, migrations), dry-runs what it would touch and asks **Proceed** or **Cancel**. Deletes that stay inside system temp or a `.scratch`/`tmp`/`.tmp` folder [run without asking](#blast-radius-safe-targets), and so does [`git worktree remove` of a linked worktree with no uncommitted work](#blast-radius-linked-worktree-removal), for unattended workers too. Branch deletion, local or remote, always asks. Cancel denies; `BLAST_RADIUS_UNATTENDED=1` skips the dialog and requires the explicit [unattended allowlist](#blast-radius-unattended-sessions), as does an unavailable dialog. |
 | [`usage-reporter`](usage-reporter) | Shows the weekly (`seven_day`) limit percentage and reset time in `/usage-reporter`. With your receiver URL, account ID and token configured, sends fresh readings on hourly ticks while Claude Code runs. Off by default. |
 | [`template`](template) | Starter mod, not installed: a slash command, a status line entry, a band, and a `$.state` contract with a test. |
 
@@ -46,18 +46,53 @@ result and the log say why the command ran unasked.
 ### blast-radius linked worktree removal
 
 Since **0.5.0**, `git worktree remove <path>` runs without the question when every
-risk in the command is such a removal, it has no `-f`/`--force`, and `<path>`
-resolves (through `realpath`) to a linked worktree that
-`git worktree list --porcelain` registers for that repository, not the main one.
-`git -C repo worktree remove ../repo-feature` qualifies too. Without `--force`, git
-itself refuses to remove a worktree with modified or untracked files, so only
-ignored files (such as `node_modules` or build output) can go.
+risk in the command is such a removal and `<path>` resolves (through `realpath`)
+to a linked worktree that `git worktree list --porcelain` registers for that
+repository, not the main one. `git -C repo worktree remove ../repo-feature`
+qualifies too. Without `--force`, git itself refuses to remove a worktree with
+modified or untracked files, so only ignored files (such as `node_modules` or
+build output) can go.
 
-`--force`, the main worktree, a path git does not list or that does not exist,
-unknown variables, substitutions, pipes, and any other command in the same chain
-(even `git branch -d`, since a command such as `git checkout -f` could empty the
-worktree first) keep the question. Only assignments and `cd` may come before it.
-`BLAST_RADIUS_UNATTENDED=1` workers keep using the unattended allowlist instead.
+Since **0.6.0**, the same holds for unattended workers, with no allowlist needed,
+and with or without `-f`/`--force`, but only for a worktree that holds nothing the
+removal would lose: `git status --porcelain --untracked-files=all
+--ignore-submodules=none` there is empty (so a `status.showUntrackedFiles=no`
+setting hides nothing), `git submodule status` is empty, the worktree is not
+locked, and a detached HEAD is contained in some branch, remote branch or tag.
+`git worktree prune` and `git worktree list` may share the chain, and output
+filters that end the whole command (`2>&1`, `2>/dev/null`, `| tail -3`,
+`| head -n 5`, `| cat`) no longer bring the question back.
+
+A worktree with modified, staged or untracked files, submodules, a lock, or
+detached commits no ref holds; a worktree with another worktree inside it; a
+word that also ends another worktree's path (git matches that suffix before it
+reads the word as a path); the main worktree; a path git does not list or that
+does not exist; unknown variables and substitutions; a pipe that does not end the
+command (a `cd` before it would run in a subshell) or any other pipe or redirect;
+and any other command in the same chain (a command such as `git checkout -f`
+could empty the worktree first) keep the question; an unattended worker is
+denied instead. Only assignments and `cd` may come before it. Edits hidden from
+`git status` with `git update-index --assume-unchanged` or `--skip-worktree` are
+not seen, as in 0.5.0, and neither are commits that only the worktree's HEAD
+reflog still holds (work committed on a detached HEAD before checking a branch
+out again, or commits a rebase replaced).
+
+Branch deletion is never automatic. Since **0.6.0**, `git branch -d`/`--delete`
+(not only `-D`), `git branch -M`, `-C` or `-f`, `git checkout -B` and
+`git switch -C` (they replace a branch),
+`git push <remote> --delete <branch>`, `git push <remote> :<branch>`,
+`git push --prune` or `--mirror`, `git update-ref -d` or `--stdin`, an alias
+set in the same command (`git -c alias.x=…`, `--config-env`, `git config alias.x`,
+`GIT_CONFIG_KEY_n=alias.x`), `gh pr merge` or `gh pr close` with
+`--delete-branch`, and `gh api -X DELETE …/git/refs/…` are risks of their own. Every `git` or `gh` word
+counts, wherever it sits: after `xargs`, `do` or `then`, behind `sudo -u`, `env`
+or `nice`, as `\git`, in a subshell, or inside quotes such as `bash -c '…'`; so
+does an abbreviated long option (`--del`), bundled short flags (`-df`) or a
+global option (`git -c k=v`). An attended session asks, and an unattended worker
+is denied even inside its allowlist. Text that only mentions such a command, such
+as a commit message, asks too. A hook reads the command text, so an alias set
+earlier or a script that deletes a branch is out of its reach. Removing a
+worktree leaves its branch and commits in place.
 
 ### blast-radius unattended sessions
 
