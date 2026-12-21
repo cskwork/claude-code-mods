@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.7.0 - 2026-12-21
+
+- Read-only checks no longer sink an unattended chain. In the allowlist
+  decision, a segment made only of `git status`/`log`/`diff`/`show`/`rev-parse`,
+  `git branch --show-current`, `ls`, `pwd`, `echo`, `head`, `tail`, `wc`, `grep`
+  or `cat` (named literally; `git` takes only `-C` before the subcommand and no
+  `--output`/`--ext-diff`) adds nothing to the scope, and may be a pipeline of
+  them or discard output with `2>/dev/null`, `>/dev/null` or `2>&1`. Its only
+  `$` outside single quotes may be a double-quoted `"$NAME"` or `"${NAME}"` not
+  followed by `[`, so it cannot assign (`${D:=x}`, zsh `${D::=x}`) or run a
+  planted value (`$[x]`, `${!x}`, `${a[x]}`, zsh GLOB_SUBST on `$x`). git words
+  are checked after quote, escape and variable expansion, and unquoted
+  `{}*?[]` in them deny, so braces cannot inject `-c`, `clean` or `branch -D`;
+  any abbreviation of `--output` or `--ext-diff` (`--outp`) is refused.
+- Changed: an unquoted `#` that starts a word (a shell comment) now denies the
+  unattended allowlist and the worktree-removal shortcut. `ls # \` before a
+  newline made the shell run the next line that this reader joined into the
+  comment; this also closes the same hole after a risky command.
+- Changed: a backslash-newline (line continuation) outside single quotes now
+  denies the unattended allowlist and the worktree-removal shortcut. The shell
+  joins the lines, except at the end of a comment, so `ls \⏎#c \⏎git reset
+  --hard` ran a hidden line and `--out\⏎put=` slipped past the option check.
+- Fixed: a command with a backslash-newline (or backslash-CRLF) or a final
+  backslash is read three ways (continuations removed, turned into newlines,
+  turned into spaces, the old reading), with a final backslash dropped, and every
+  risk any reading finds is reported. Before, `git re\⏎set --hard`,
+  `r\⏎m -rf x`, `git branch -\⏎D x`, `ls \⏎#c \⏎rm -rf x`, `echo a\\⏎rm -rf x`
+  and `git reset --hard\` carried no risk at all and ran without the question,
+  attended or not. Commands without either read exactly as before.
+- Because one command can need one continuation read as a line break and
+  another as a join (`ls #c \⏎git re\⏎set --hard`), such a command also gets a
+  check-less "Line continuation blast-radius cannot read" risk whenever its
+  joined text names a word a rule checks (`rm`, `git`, `kubectl`, `gh`, a
+  `GIT_CONFIG_*` alias, SQL wipes, migrations). The words come from the rule
+  tables. The same risk is added, whatever the words, when a continuation has
+  text right before its backslash and right after its newline (also for
+  `\␍⏎`), as in `ls #c\⏎r\⏎m -rf x` or `ls x\␍⏎r\⏎m -rf x`: it may join or
+  split words depending on what came before. An attended session asks; a
+  worker is denied. `echo a \⏎b` and `curl -s \⏎  -H x` still carry no risk.
+- Known limits: command names hidden by quoting or expansion (`r""m`,
+  `$'\x72m'`, `${x:-rm}`, aliases) are not detected; this predates 0.7.0.
+  `git status -sb | head -2 && git reset --hard origin/main` in an allowlisted
+  repository now runs unasked; 31 worker commands were denied in ten days for
+  the read-only pipe alone.
+- Risky segments keep the 0.6.0 rules: a pipe or redirect on `rm`/`git`, a pipe
+  into anything outside the set (`xargs`, `sh`, `bash`, `tee`, …), `$(...)` and
+  backticks (also inside double quotes), `<`, `<(...)`, `>`/`>>` to a file, `&`
+  and `||` still deny. A non-risky command that writes (`git merge`) still may
+  not share the chain with a risk.
+- Both unattended denies (worker and dismissed dialog) now name the reason (for
+  example `"git merge" is not a risk blast-radius can bound…`; an unsupported
+  operator now names its character) and a one-line tip: run the
+  risky git/rm command alone, as its own Bash call, with literal paths and no
+  pipes, `$(...)` or redirects. The worker deny keeps "Record it in your summary
+  and continue without it."
+
 ## 0.6.0 - 2026-12-19
 
 - Agents clean up worktrees freely. Removing a registered linked worktree now runs

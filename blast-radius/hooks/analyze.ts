@@ -17,7 +17,49 @@ const BRANCH_VALUE_OPTIONS = new Set(['--sort', '--format', '--contains', '--no-
 // An alias set in the same command runs a command this reader never sees.
 const ALIAS_IN_ENV = /^GIT_CONFIG_(?:KEY_\d+=alias\.|PARAMETERS=.*alias\.)/i
 
+// A backslash-newline (or one before CRLF, or a final backslash) is read
+// differently by the shell depending on quotes, heredocs, comments and the shell
+// itself. Instead of mirroring that, read the command several ways and report
+// every risk any reading finds: lines joined, lines kept apart, and the
+// continuation as a space (the reading before 0.7.0). A final backslash is
+// dropped in each, as bash and zsh do. Other commands read exactly as before.
+const CONTINUATION = /\\\r?\n/g
+// One command may need one continuation read as a line break and another as a
+// join (`ls #c \<nl>git re\<nl>set --hard`), which no single reading gives. If
+// the joined text names anything a rule keys on, or a continuation sits inside
+// a word, ask anyway.
+const UNREADABLE: Risk = { reason: 'Line continuation blast-radius cannot read (it names a command a rule checks); rewrite it without backslash-newline', checks: [] }
+
+// The first word each rule reads, and the words read anywhere in a command.
+const COMMAND_RULES: Record<string, (args: string[]) => Risk | undefined> = { rm, git, kubectl }
+const WORD_RULES = ['git', 'gh']
+const WORD_RULE = new RegExp(`^(?:.*\\/)?(${WORD_RULES.join('|')})$`)
+const KEYWORDS = new Set([...Object.keys(COMMAND_RULES), ...WORD_RULES])
+
+function namesRule(text: string): boolean {
+  if (SQL_WIPE.test(text) || MIGRATION.test(text)) return true
+  return text.replace(/['"]/g, '').split(/[\s\\;&|(){}`<>]+/).some(word =>
+    ALIAS_IN_ENV.test(word) || KEYWORDS.has(word.slice(word.lastIndexOf('/') + 1)))
+}
+
 export function analyze(command: string): Risk[] {
+  if (!/\\\r?\n|\\$/.test(command)) return analyzeText(command)
+  const text = command.replace(/\\$/, '')
+  const risks: Risk[] = []
+  const seen = new Set<string>()
+  for (const reading of ['', '\n', ' ']) {
+    for (const risk of analyzeText(text.replace(CONTINUATION, reading))) {
+      const key = JSON.stringify(risk)
+      if (!seen.has(key)) { seen.add(key); risks.push(risk) }
+    }
+  }
+  // A continuation glued to text on both sides (`ls #c\<nl>r\<nl>m`, `x\<CR><nl>rm`)
+  // may join or split words depending on what came before, so no word list is safe.
+  if (namesRule(text.replace(CONTINUATION, '')) || /\S\\\r?\n\S/.test(text)) risks.push(UNREADABLE)
+  return risks
+}
+
+function analyzeText(command: string): Risk[] {
   const risks: Risk[] = []
   if (SQL_WIPE.test(command)) risks.push({ reason: 'SQL that drops or wipes data (no dry run possible)', checks: [] })
   if (MIGRATION.test(command)) risks.push({ reason: 'Database migration (no dry run possible)', checks: [] })
@@ -25,7 +67,7 @@ export function analyze(command: string): Risk[] {
   // Follows `cd dir && ...` so each check runs where the command would. Each line
   // and each `&` starts a new command too, so a later line is not read as rm targets.
   let cwd: string | undefined
-  for (const segment of command.replace(/\\\n/g, ' ').split(/&&|\|\||;|\||\n|(?<![<>])&(?!>)/)) {
+  for (const segment of command.split(/&&|\|\||;|\||\n|(?<![<>])&(?!>)/)) {
     const words = segment.trim().split(/\s+/).filter(Boolean)
     while (words[0] && (words[0] === 'sudo' || /^\w+=/.test(words[0]))) words.shift()
     const [cmd, ...args] = words
@@ -34,7 +76,7 @@ export function analyze(command: string): Risk[] {
       cwd = args[0].startsWith('/') || !cwd ? args[0] : `${cwd}/${args[0]}`
       continue
     }
-    const risk = cmd === 'rm' ? rm(args) : cmd === 'git' ? git(args) : cmd === 'kubectl' ? kubectl(args) : undefined
+    const risk = Object.hasOwn(COMMAND_RULES, cmd) ? COMMAND_RULES[cmd]!(args) : undefined
     if (risk) risks.push({ ...risk, checks: risk.checks.map(c => (c.cwd || !cwd ? c : { ...c, cwd })) })
   }
 
@@ -42,11 +84,11 @@ export function analyze(command: string): Risk[] {
   // xargs, `do` or `then`, a wrapper and its options, `\git`, inside quotes (`bash -c '…'`), a substitution or a
   // subshell. Text that only mentions such a command (a commit message) asks too.
   // `{}` (xargs) and `{owner}` (gh) stand for part of a word, so they stay in it: `gh api repos/{owner}/{repo}/git/refs/…`.
-  const flat = command.replace(/\\\n/g, ' ').replace(/['"\\]/g, '').replace(/\{[\w-]*\}/g, 'ARG').replace(/[(){}`]/g, ';')
+  const flat = command.replace(/['"\\]/g, '').replace(/\{[\w-]*\}/g, 'ARG').replace(/[(){}`]/g, ';')
   for (const segment of flat.split(/&&|\|\||;|\||\n|(?<![<>])&(?!>)/)) {
     const words = segment.trim().split(/\s+/)
     words.forEach((word, k) => {
-      const name = /^(?:.*\/)?(git|gh)$/.exec(word)?.[1]
+      const name = WORD_RULE.exec(word)?.[1]
       const risk = ALIAS_IN_ENV.test(word) ? ALIAS
         : name === 'git' ? branchDeletion(gitWords(words.slice(k + 1)))
         : name === 'gh' ? ghBranchDeletion(words.slice(k + 1))

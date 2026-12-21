@@ -1,6 +1,6 @@
 {
   "name": "blast-radius",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Previews risky Bash commands and asks Proceed or Cancel. BLAST_RADIUS_UNATTENDED=1 skips the dialog and requires an explicit directory allowlist. Deletes inside system temp or .scratch/tmp/.tmp folders and removal of a linked git worktree with no uncommitted work run without asking, for workers too; branch deletion never does.",
   "author": { "name": "cskwork" }
 }

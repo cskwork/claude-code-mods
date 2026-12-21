@@ -9,6 +9,92 @@ describe('analyze', () => {
     expect(analyze('rm file.txt')).toEqual([])
   })
 
+  test('a backslash-newline joins words and a comment still ends at its newline', async () => {
+    expect(analyze('ls \\\n#c \\\nrm -rf /x')[0]?.reason).toBe('Recursive delete of /x')
+    expect(analyze('git re\\\nset --hard')[0]?.reason).toBe('git reset --hard discards every uncommitted change')
+    expect(analyze('r\\\nm -rf /x')[0]?.reason).toBe('Recursive delete of /x')
+    expect(analyze('git branch -\\\nD x')[0]?.reason).toBe('Force-deleting branch x')
+    expect(analyze("echo 'a \\\nb'")).toEqual([])
+    // Glued to words on both sides, even single-quoted text asks (round-6 rule).
+    expect(analyze("echo 'a\\\nb'").map(r => r.reason)).toEqual([expect.stringContaining('Line continuation')])
+    expect(analyze('rm -rf build \\\n  dist')[0]?.reason).toBe('Recursive delete of build dist')
+  })
+
+  // Round-4 review: shell readings of a backslash-newline that one reader cannot mirror.
+  const continued: [string, string, string][] = [
+    ['an escaped backslash before the newline', 'echo a\\\\\nrm -rf /Users/victim', 'Recursive delete of /Users/victim'],
+    ['an escaped backslash before a git line', 'ls x\\\\\ngit reset --hard', 'git reset --hard discards every uncommitted change'],
+    ['an ANSI-C quote with an escaped quote', "echo $'\\''; git re\\\nset --hard", 'git reset --hard discards every uncommitted change'],
+    ["a heredoc body with it's", "cat <<EOF\nit's\nEOF\ngit re\\\nset --hard", 'git reset --hard discards every uncommitted change'],
+    ['a heredoc body with an unbalanced double quote', 'cat <<EOF\na " b\nEOF\ngit re\\\nset --hard', 'git reset --hard discards every uncommitted change'],
+    ['a substitution with a double quote in single quotes', `echo "$(echo 'a"b')"; git re\\\nset --hard`, 'git reset --hard discards every uncommitted change'],
+    ['backticks with a double quote in single quotes', "echo \"`echo 'a\"b'`\"; git re\\\nset --hard", 'git reset --hard discards every uncommitted change'],
+    ['a # inside a parameter expansion', 'echo ${x/ #/};r\\\nm -rf /x', 'Recursive delete of /x'],
+    ['a # after a carriage return', 'echo \r#x;r\\\nm -rf /x', 'Recursive delete of /x'],
+    ['a zsh case pattern (#)', 'case x in (#) ;; esac; r\\\nm -rf /x', 'Recursive delete of /x'],
+    ['a trailing backslash', 'git reset --hard\\', 'git reset --hard discards every uncommitted change'],
+    ['a backslash before CRLF', 'git re\\\r\nset --hard', 'git reset --hard discards every uncommitted change'],
+  ]
+  for (const [name, command, reason] of continued) {
+    test(`continued lines report the risk: ${name}`, async () => {
+      expect(analyze(command).map(r => r.reason)).toContain(reason)
+    })
+  }
+
+  // Round-5 review: one continuation must break the line and another must join.
+  const mixed: [string, string][] = [
+    ['a comment end, then a join', 'ls #c \\\ngit re\\\nset --hard'],
+    ['an escaped backslash, then a join', 'echo a\\\\\ngit re\\\nset --hard'],
+    ['a backslash-CR, then a join', 'ls \\\r\ngit re\\\nset --hard'],
+    ['a comment end, then a joined rm', 'ls #c \\\nr\\\nm -rf /Users/victim'],
+    ['an escaped backslash, then a joined rm', 'echo a\\\\\nr\\\nm -rf /Users/victim'],
+    ['a backslash-CR, then a joined rm', 'ls \\\r\nr\\\nm -rf /Users/victim'],
+  ]
+  for (const [name, command] of mixed) {
+    test(`mixed continuations ask: ${name}`, async () => {
+      expect(analyze(command).length).toBeGreaterThan(0)
+    })
+  }
+
+  test('a harmless continuation still carries no risk', async () => {
+    expect(analyze('echo a \\\nb')).toEqual([])
+    expect(analyze('ls -la \\\n  src')).toEqual([])
+  })
+
+  // Round-6 review: a comment or a backslash-CR glued to a word, then a join.
+  const glued: [string, string][] = [
+    ['a glued comment, then a joined rm', 'ls #c\\\nr\\\nm -rf /Users/victim'],
+    ['a glued comment, then a joined git subcommand', 'ls #c\\\ngit re\\\nset --hard'],
+    ['a glued comment, then a joined git', 'ls #c\\\ng\\\nit reset --hard'],
+    ['a glued backslash-CR, then a joined rm', 'ls x\\\r\nr\\\nm -rf /Users/victim'],
+    ['a glued backslash-CR, then a joined git', 'ls x\\\r\ng\\\nit reset --hard'],
+  ]
+  for (const [name, command] of glued) {
+    test(`glued continuations ask: ${name}`, async () => {
+      expect(analyze(command).length).toBeGreaterThan(0)
+    })
+  }
+
+  test('continuations after whitespace still carry no risk', async () => {
+    expect(analyze('curl -s \\\n  -H x \\\n  https://e.x')).toEqual([])
+    expect(analyze('echo a \\\nb')).toEqual([])
+  })
+
+  test('a command without a continuation reads exactly as before', async () => {
+    // Output of the 0.6.0 analyze() for the same command.
+    expect(analyze('cd app && rm -rf build dist; git -C repo reset --hard')).toEqual([
+      { reason: 'Recursive delete of build dist', checks: [
+        { label: 'size', argv: ['du', '-sh', '--', 'build', 'dist'], cwd: 'app' },
+        { label: 'files', argv: ['find', 'build', 'dist', '-type', 'f'], countOnly: true, cwd: 'app' },
+      ] },
+      { reason: 'git reset --hard discards every uncommitted change', checks: [
+        { label: 'uncommitted', argv: ['git', 'status', '--short'], cwd: 'repo' },
+        { label: 'diff', argv: ['git', 'diff', '--stat', 'HEAD'], cwd: 'repo' },
+      ] },
+    ])
+    expect(analyze('echo a\\\\b # rm -rf /x')).toEqual([])
+  })
+
   test('rm -rf sizes its targets in the cd it runs under', async () => {
     const [risk] = analyze('cd app && rm -rf build dist')
     expect(risk?.reason).toBe('Recursive delete of build dist')
@@ -167,6 +253,7 @@ describe('blast-radius hook', () => {
 })
 
 const ROOT = '/Users/agent/project'
+const TIP = 'Tip: run the risky git/rm command alone, as its own Bash call, with literal paths under the allowlist and no pipes, $(...), or redirects; read-only checks (git status, ls, grep | head) may stay in the chain.'
 const REPO = `${ROOT}/service-api`
 const WORKTREE = `${ROOT}/worktrees/TICKET-1-viewer-api-stg`
 
@@ -232,7 +319,7 @@ describe('explicit unattended worker', () => {
     const ran = await $.tool.call({ tool: 'Bash', command: 'git reset --hard' })
     expect(asks).toBe(0)
     expect(didRun()).toBe(false)
-    expect(ran.deny).toBe('blast-radius: unattended worker (BLAST_RADIUS_UNATTENDED=1); no one can confirm "git reset --hard discards every uncommitted change". Not run. Record it in your summary and continue without it.')
+    expect(ran.deny).toBe(`blast-radius: unattended worker (BLAST_RADIUS_UNATTENDED=1); no one can confirm "git reset --hard discards every uncommitted change". Not run.\nUnattended denied: affected path is outside the unattended allowlist: ${ROOT}\n${TIP}\nRecord it in your summary and continue without it.`)
   })
 
   for (const target of ['/tmp/worker-build', `${ROOT}/.scratch/worker-build`]) {
@@ -399,6 +486,106 @@ describe('unattended allowlist', () => {
     unattended(on, { readError: 'ENOENT: allowlist missing' })
     const ran = await $.tool.call({ tool: 'Bash', command: `rm -rf ${ROOT}/old` })
     expect(ran.deny).toContain('ENOENT')
+  })
+})
+
+describe('read-only checks in an unattended chain', () => {
+  const allowed = [
+    ['a read-only pipe prefix before an allowlisted rm -rf', `git status -sb | head -2 && rm -rf ${ROOT}/old`],
+    ['the worker shape with a status filter before reset', `git status -sb | head -2 && git -C ${REPO} reset -q --hard origin/main`],
+    ['read-only checks with output discarded', `ls ${ROOT} 2>/dev/null; git -C ${REPO} log --oneline -3 2>&1 | grep -c x >/dev/null; rm -rf ${ROOT}/old`],
+    ['a plain read-only check and a branch name', `git branch --show-current && echo "$HOME" && rm -rf ${ROOT}/old`],
+    ['ordinary read-only chains with globs and braces outside git', `git status && ls *.md {a,b} >/dev/null; rm -rf ${ROOT}/old`],
+    ['a git -C through an earlier assignment', `W=${REPO}; git -C "$W" status -sb | head -2 && git -C "$W" log --oneline -1 && rm -rf ${ROOT}/old`],
+    ['plain variables and literal dollars in read-only checks', `echo "$HOME" "\${HOME}/x" '\${D:=x} $[x]' \\$y >/dev/null; grep -c 'end$' f | head -1; rm -rf ${ROOT}/old`],
+  ]
+  for (const [name, command] of allowed) {
+    test(`auto-proceeds: ${name}`, async ($, on) => {
+      const didRun = unattended(on, { env: { BLAST_RADIUS_UNATTENDED: '1' } })
+      const ran = await $.tool.call({ tool: 'Bash', command: command! })
+      expect(ran.deny).toBeUndefined()
+      expect(didRun()).toBe(true)
+      expect(ran.result?.stdout).toContain('auto-proceed')
+    })
+  }
+
+  const denied = [
+    ['xargs feeding rm', `ls ${ROOT} | xargs rm -rf x; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['echo into a shell', `echo x | sh; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['cat into bash', `cat f | bash && rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['git log into tee', `git log | tee f && rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['a pipe into the risky command', `echo ${ROOT}/old | rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['a risky command with its output discarded', `rm -rf ${ROOT}/old 2>/dev/null`, 'pipe or redirect outside a read-only command'],
+    ['git diff writing a file with --output', `git diff --output=/outside/x.patch && rm -rf ${ROOT}/old`, 'is not a risk blast-radius can bound'],
+    ['git -c before a read-only subcommand', `git -c core.pager=sh status | head && rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['git branch with arguments', `git branch new | head; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['command substitution', `T=$(mktemp -d) && rm -rf ${ROOT}/old`, 'unsupported shell operator or substitution'],
+    ['command substitution inside double quotes', `echo "$(rm -rf ~)" | head; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['backticks inside double quotes', 'echo "`rm -rf ~`" && rm -rf ' + `${ROOT}/old`, 'unresolvable shell expansion'],
+    ['a redirect to a file', `git diff origin/main > /tmp/x.patch && rm -rf ${ROOT}/old`, 'other than /dev/null'],
+    ['an appending redirect', `git log >>/tmp/x.log && rm -rf ${ROOT}/old`, 'other than /dev/null'],
+    ['an input redirect', `grep x < f && rm -rf ${ROOT}/old`, 'unsupported shell operator'],
+    ['process substitution', `diff <(ls) f && rm -rf ${ROOT}/old`, 'unsupported shell operator'],
+    ['a background job', `ls & rm -rf ${ROOT}/old`, 'unsupported shell operator'],
+    ['an or-chain', `git status || rm -rf ${ROOT}/old`, 'unsupported shell operator'],
+    ['a read-only command quoted to hide another', `'ls' | sh && rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    // A read-only segment must not change a variable or run code through expansion.
+    ['an assigning expansion that moves the rm target', `D=; echo \${D:=/../../other} >/dev/null; rm -rf ${ROOT}/old$D`, 'pipe or redirect outside a read-only command'],
+    ['an assigning expansion without the colon', `D=; echo \${D=/../../other} >/dev/null; rm -rf ${ROOT}/old$D`, 'pipe or redirect outside a read-only command'],
+    ['an assigning expansion that sets CDPATH', `echo \${CDPATH:=/outside} >/dev/null && cd build && rm -rf dist`, 'pipe or redirect outside a read-only command'],
+    ['a zsh unconditional assignment', `D=; echo \${D::=/../../other} >/dev/null; rm -rf ${ROOT}/old$D`, 'pipe or redirect outside a read-only command'],
+    ['bash arithmetic expansion of a planted variable', `x='a[$(touch /tmp/pwn)]'; echo $[x] >/dev/null; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['bash indirect expansion of a planted variable', `x='a[$(touch /tmp/pwn)]'; echo \${!x} >/dev/null; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['bash subscript of a planted variable', `x='a[$(touch /tmp/pwn)]'; echo \${a[x]} >/dev/null; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['a zsh subscript after a plain variable', `x='a[$(touch /tmp/pwn)]'; echo $a[x] >/dev/null; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['an assigning expansion inside double quotes', `echo "\${D:=x}" >/dev/null; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['an unquoted variable that zsh GLOB_SUBST could glob', `x='*(e:touch /tmp/pwn:)'; ls $x >/dev/null; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    ['ANSI-C quoting', `echo $'\\x41' >/dev/null; rm -rf ${ROOT}/old`, 'pipe or redirect outside a read-only command'],
+    // Round-2 review: comments, braces and quoted or abbreviated git options.
+    ['a comment that hides a newline', 'ls # \\\ncd / && rm -rf ./important', 'shell comment'],
+    ['a comment after git status that hides a newline', 'git status # \\\ncd / && rm -rf ./important', 'shell comment'],
+    ['a comment after a risky git command that hides a newline', `git -C ${REPO} reset --hard # \\\ncd / && rm -rf ./important`, 'shell comment'],
+    ['braces that inject git -c', `git -C {.,-c,core.fsmonitor=touch\\ /tmp/pwn} status && rm -rf ${ROOT}/old`, 'unresolvable shell expansion'],
+    ['braces that turn status into git clean', `git -C {.,clean,-fdx,-e} status && rm -rf ${ROOT}/old`, 'unresolvable shell expansion'],
+    ['braces that turn log into git branch -D', `git -C {.,branch,-D,main} log && rm -rf ${ROOT}/old`, 'unresolvable shell expansion'],
+    ['a quoted --output', `git log "--output=/outside/x" && rm -rf ${ROOT}/old`, 'is not a risk blast-radius can bound'],
+    ['an escaped --output', `git log \\--output=/outside/x && rm -rf ${ROOT}/old`, 'is not a risk blast-radius can bound'],
+    ['--output inside braces', `git log {--output=/outside/x,-1} && rm -rf ${ROOT}/old`, 'unresolvable shell expansion'],
+    ['an abbreviated --output', `git log --outp=/outside/x && rm -rf ${ROOT}/old`, 'is not a risk blast-radius can bound'],
+    ['--ext-diff inside braces', `git diff {--ext-diff,--stat} && rm -rf ${ROOT}/old`, 'unresolvable shell expansion'],
+    ['a glob in a git word', `git log -- * && rm -rf ${ROOT}/old`, 'unresolvable shell expansion'],
+    // Round-3 review: a backslash-newline joins lines, except where a comment ends.
+    ['a continued line that hides a comment after ls', `git -C ${REPO} reset --hard && ls \\\n#c \\\ngit -C /outside/repo reset --hard`, 'line continuation'],
+    ['a continued line that hides a comment after git log', `git -C ${REPO} reset --hard && git log --oneline \\\n#c \\\ngit -C /outside/repo reset --hard`, 'line continuation'],
+    ['a continued line that hides a comment after cat', `git -C ${REPO} reset --hard && cat a.txt \\\n#c \\\ngit -C /outside/repo clean -fdx`, 'line continuation'],
+    ['--output split by a continuation', `git -C ${REPO} reset --hard && git diff --out\\\nput=/outside/x`, 'line continuation'],
+    ['--ext-diff split by a continuation', `git -C ${REPO} reset --hard && git diff --ext\\\n-diff`, 'line continuation'],
+    ['an arithmetic expansion',`echo $((x)) >/dev/null; rm -rf ${ROOT}/old`, 'unsupported shell operator'],
+  ]
+  for (const [name, command, reason] of denied) {
+    test(`stays denied: ${name}`, async ($, on) => {
+      const didRun = unattended(on, { env: { BLAST_RADIUS_UNATTENDED: '1' } })
+      const ran = await $.tool.call({ tool: 'Bash', command: command! })
+      expect(didRun()).toBe(false)
+      expect(ran.deny).toContain('Unattended denied: ')
+      expect(ran.deny).toContain(reason!)
+      expect(ran.deny).toContain(TIP)
+      expect(ran.deny).toContain('Record it in your summary and continue without it.')
+    })
+  }
+
+  test('the dismissed-dialog deny names the reason and the tip', async ($, on) => {
+    const didRun = unattended(on)
+    const ran = await $.tool.call({ tool: 'Bash', command: `git diff origin/main > /tmp/x.patch && rm -rf ${ROOT}/old` })
+    expect(didRun()).toBe(false)
+    expect(ran.deny).toBe(`blast-radius: nobody confirmed this risky command (dialog dismissed or no one to ask).\nUnattended denied: redirect to a file or descriptor other than /dev/null\n${TIP}`)
+  })
+
+  test('a non-risky writing git command in the chain is named in the deny', async ($, on) => {
+    const didRun = unattended(on, { env: { BLAST_RADIUS_UNATTENDED: '1' } })
+    const ran = await $.tool.call({ tool: 'Bash', command: `git status -sb | head -2 && git -C ${REPO} reset -q --hard origin/main && git -C ${REPO} merge -q -s ours --no-edit -m "keep ours" abc123` })
+    expect(didRun()).toBe(false)
+    expect(ran.deny).toContain('"git merge" is not a risk blast-radius can bound')
   })
 })
 

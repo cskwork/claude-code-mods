@@ -13,6 +13,10 @@ import { worktreeReason } from './worktree'
 const PROCEED = 'Proceed'
 const CANCEL = 'Cancel'
 const MAX_LINES = 8
+// Shown with every unattended deny, so the caller knows what shape can pass.
+const TIP = 'Tip: run the risky git/rm command alone, as its own Bash call, with literal paths under the allowlist and no pipes, $(...), or redirects; read-only checks (git status, ls, grep | head) may stay in the chain.'
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
@@ -30,8 +34,8 @@ export const register: Register = on => {
       let reason: string
       try {
         reason = await unattendedReason($, e.command, true)
-      } catch {
-        return { deny: `blast-radius: unattended worker (BLAST_RADIUS_UNATTENDED=1); no one can confirm "${risks.map(risk => risk.reason).join('; ')}". Not run. Record it in your summary and continue without it.` }
+      } catch (error) {
+        return { deny: `blast-radius: unattended worker (BLAST_RADIUS_UNATTENDED=1); no one can confirm "${risks.map(risk => risk.reason).join('; ')}". Not run.\nUnattended denied: ${message(error)}\n${TIP}\nRecord it in your summary and continue without it.` }
       }
       $.ui.log(reason)
       return explain(await next(e), reason)
@@ -49,7 +53,7 @@ export const register: Register = on => {
         try {
           reason = await unattendedReason($, e.command)
         } catch (error) {
-          return { deny: `blast-radius: nobody confirmed this risky command (dialog dismissed or no one to ask).\nUnattended denied: ${error instanceof Error ? error.message : String(error)}` }
+          return { deny: `blast-radius: nobody confirmed this risky command (dialog dismissed or no one to ask).\nUnattended denied: ${message(error)}\n${TIP}` }
         }
       }
       if (!reason && answer !== PROCEED) return { deny: `blast-radius: the user cancelled this command after seeing its dry run.\n${report}` }

@@ -128,6 +128,16 @@ cannot resolve (including missing targets on some systems), unresolved variables
 unsupported shell constructs, SQL wipes, migrations, cluster deletion and force
 pushes still deny with an explicit reason. No allowlist is installed by default.
 
+Since **0.7.0**, a sequence may also hold read-only segments, such as
+`git status -sb | head -2 && rm -rf <allowed path>`. A segment counts as read-only
+when every command in its pipeline is `ls`, `pwd`, `echo`, `head`, `tail`, `wc`,
+`grep`, `cat`, or `git status|log|diff|show|rev-parse` (no `--output`, no `-c`).
+Its only redirects may be `2>/dev/null`, `>/dev/null` or `2>&1`. Such a segment is
+skipped when the affected paths are resolved. Pipes or redirects on a risky segment,
+`$(...)`, and `||` still deny. Every deny names the reason and ends with a rewrite
+tip: run the risky `git`/`rm` command alone, as its own Bash call, with literal
+paths.
+
 ### usage-reporter 빠른 설치 (한국어)
 
 준비물은 Claude Code 2.1.287 이상(최신 버전 권장), Python 3, git입니다.
