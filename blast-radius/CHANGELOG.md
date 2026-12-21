@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0 - 2026-12-21
+
+- Changed: off by default. The new `enabled` option (default `false`) gates the
+  whole mod: while it is off no hook is registered, so every Bash command,
+  including one from a `BLAST_RADIUS_UNATTENDED=1` worker, runs as if the mod
+  were not installed. Turn it on with
+  `echo '{"enabled": "true"}' | claude plugin configure blast-radius@claude-code-mods --values-stdin`
+  and a restart; nothing else about the checks changed.
+- Tests: `claude plugin test blast-radius` checks the off default; the checks
+  themselves run with the option on through `scripts/test-enabled.py`, in an
+  isolated plugin copy (`tests/enabled.fixture.ts`).
+
 ## 0.7.0 - 2026-12-21
 
 - Read-only checks no longer sink an unattended chain. In the allowlist

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claude-code-mods · token-weather and blast-radius for Claude Code</title>
-<meta name="description" content="Two Claude Code mods and the template they came from: token-weather forecasts your context window, blast-radius makes destructive commands show their dry run and ask first.">
+<meta name="description" content="Two Claude Code mods and the template they came from: token-weather forecasts your context window, blast-radius, once turned on, makes destructive commands show their dry run and ask first.">
 <meta property="og:title" content="claude-code-mods">
-<meta property="og:description" content="token-weather forecasts your context window. blast-radius makes destructive commands ask first.">
+<meta property="og:description" content="token-weather forecasts your context window. blast-radius, once turned on, makes destructive commands ask first.">
 <meta name="theme-color" content="#151515">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -357,6 +357,7 @@ ol.method p { margin: 10px 0 0 52px; }
           <button class="btn primary copy-all" type="button"><svg aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="install.all">Copy all</span></button>
         </div>
         <p class="req" data-i18n-html="install.req">Then run <code>/reload-plugins</code>. Needs Claude Code 2.1.287 or later; the mods API is early access.</p>
+        <p class="req" data-i18n-html="install.br">blast-radius is off by default since 0.8.0: it installs without any hook. To turn it on, run <code>echo '{"enabled": "true"}' | claude plugin configure blast-radius@claude-code-mods --values-stdin</code>, then restart Claude Code. <a href="https://github.com/cskwork/claude-code-mods#blast-radius-turn-it-on">How to turn it on</a></p>
       </article>
     </div>
   </section>
@@ -573,6 +574,7 @@ git push</pre>
         <button class="btn primary copy-all" type="button"><svg aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n="install.all">Copy all</span></button>
       </div>
     </article>
+    <p class="req" data-i18n-html="install.br">blast-radius is off by default since 0.8.0: it installs without any hook. To turn it on, run <code>echo '{"enabled": "true"}' | claude plugin configure blast-radius@claude-code-mods --values-stdin</code>, then restart Claude Code. <a href="https://github.com/cskwork/claude-code-mods#blast-radius-turn-it-on">How to turn it on</a></p>
     <footer>
       <span data-i18n="foot.unofficial">Unofficial. Not affiliated with Anthropic.</span>
       <a href="https://github.com/cskwork/claude-code-mods">github.com/cskwork/claude-code-mods</a>
@@ -629,6 +631,7 @@ git push</pre>
       "permit.note": "예시 dry run 출력입니다. 실제 모드는 묻기 전에 내 컴퓨터에서 읽기 전용 점검을 실행합니다.",
       "install.title": "설치 · Claude Code에 입력하세요",
       "install.all": "모두 복사",
+      "install.br": "blast-radius는 0.8.0부터 기본으로 꺼져 있어서, 설치만 하면 아무 훅도 걸리지 않습니다. 켜려면 <code>echo '{\"enabled\": \"true\"}' | claude plugin configure blast-radius@claude-code-mods --values-stdin</code>를 실행하고 Claude Code를 다시 시작하세요. <a href=\"https://github.com/cskwork/claude-code-mods#blast-radius-turn-it-on\">켜는 방법</a>",
       "install.req": "그다음 <code>/reload-plugins</code>를 실행하세요. Claude Code 2.1.287 이상이 필요하며, 모드 API는 얼리 액세스입니다.",
       "tw.lede": "입력창 위에 그리는 한 줄짜리 컨텍스트 창 예보입니다. /context를 열지 않아도 얼마나 찼는지, 얼마나 빨리 차는지, 언제 압축이 올지 보입니다.",
       "tw.legend": "예보 단계",

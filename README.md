@@ -9,7 +9,7 @@ Landing page: https://cskwork.github.io/claude-code-mods/
 | Mod | What it does |
 | --- | --- |
 | [`token-weather`](token-weather) | A one-line forecast of the context window above the prompt: ☀ Clear → ↯ Compact soon, tokens used, a sparkline of the last 12 turns, and how much the last turn added. |
-| [`blast-radius`](blast-radius) | Before a risky Bash command runs (recursive `rm`, destructive git including `worktree remove` and file checkout/restore, `kubectl delete`, SQL wipes, migrations), dry-runs what it would touch and asks **Proceed** or **Cancel**. Deletes that stay inside system temp or a `.scratch`/`tmp`/`.tmp` folder [run without asking](#blast-radius-safe-targets), and so does [`git worktree remove` of a linked worktree with no uncommitted work](#blast-radius-linked-worktree-removal), for unattended workers too. Branch deletion, local or remote, always asks. Cancel denies; `BLAST_RADIUS_UNATTENDED=1` skips the dialog and requires the explicit [unattended allowlist](#blast-radius-unattended-sessions), as does an unavailable dialog. |
+| [`blast-radius`](blast-radius) | **Off by default** since 0.8.0; [turn it on](#blast-radius-turn-it-on) with its `enabled` option. Once on: before a risky Bash command runs (recursive `rm`, destructive git including `worktree remove` and file checkout/restore, `kubectl delete`, SQL wipes, migrations), dry-runs what it would touch and asks **Proceed** or **Cancel**. Deletes that stay inside system temp or a `.scratch`/`tmp`/`.tmp` folder [run without asking](#blast-radius-safe-targets), and so does [`git worktree remove` of a linked worktree with no uncommitted work](#blast-radius-linked-worktree-removal), for unattended workers too. Branch deletion, local or remote, always asks. Cancel denies; `BLAST_RADIUS_UNATTENDED=1` skips the dialog and requires the explicit [unattended allowlist](#blast-radius-unattended-sessions), as does an unavailable dialog. |
 | [`usage-reporter`](usage-reporter) | Shows the weekly (`seven_day`) limit percentage and reset time in `/usage-reporter`. With your receiver URL, account ID and token configured, sends fresh readings on hourly ticks while Claude Code runs. Off by default. |
 | [`template`](template) | Starter mod, not installed: a slash command, a status line entry, a band, and a `$.state` contract with a test. |
 
@@ -24,6 +24,19 @@ Inside Claude Code:
 /plugin install usage-reporter@claude-code-mods
 /reload-plugins
 ```
+
+### blast-radius turn it on
+
+Since **0.8.0** blast-radius installs switched off: it registers no hook and every
+command runs as if it were not installed. To turn it on, set its `enabled` option and restart Claude Code (or run `/reload-plugins`):
+
+```bash
+echo '{"enabled": "true"}' | claude plugin configure blast-radius@claude-code-mods --values-stdin
+```
+
+This saves `pluginConfigs["blast-radius@claude-code-mods"].options.enabled` in
+`~/.claude/settings.json`. Save `"false"` the same way, or run
+`claude plugin disable blast-radius@claude-code-mods`, to turn it off again. Everything below applies only while it is on.
 
 ### blast-radius safe targets
 
@@ -201,6 +214,7 @@ Rules that bite:
 
 ```bash
 for m in token-weather blast-radius usage-reporter template; do claude plugin validate $m && claude plugin test $m; done
+python3 blast-radius/scripts/test-enabled.py
 python3 usage-reporter/scripts/test-enabled.py
 python3 -m unittest discover -s scripts -p 'test_setup*.py'
 ```

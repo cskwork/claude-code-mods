@@ -1,6 +1,16 @@
 {
   "name": "blast-radius",
-  "version": "0.7.0",
-  "description": "Previews risky Bash commands and asks Proceed or Cancel. BLAST_RADIUS_UNATTENDED=1 skips the dialog and requires an explicit directory allowlist. Deletes inside system temp or .scratch/tmp/.tmp folders and removal of a linked git worktree with no uncommitted work run without asking, for workers too; branch deletion never does.",
-  "author": { "name": "cskwork" }
+  "version": "0.8.0",
+  "description": "Off by default; set the enabled option to turn it on. Previews risky Bash commands and asks Proceed or Cancel. BLAST_RADIUS_UNATTENDED=1 skips the dialog and requires an explicit directory allowlist. Deletes inside system temp or .scratch/tmp/.tmp folders and removal of a linked git worktree with no uncommitted work run without asking, for workers too; branch deletion never does.",
+  "author": {
+    "name": "cskwork"
+  },
+  "userConfig": {
+    "enabled": {
+      "type": "boolean",
+      "title": "Check risky commands",
+      "description": "Preview risky Bash commands and ask Proceed or Cancel before they run. Off by default: every command runs as if the mod were not installed.",
+      "default": false
+    }
+  }
 }

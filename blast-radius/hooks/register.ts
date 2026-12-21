@@ -1,4 +1,4 @@
-// Blast Radius: before a risky Bash command runs, dry-run what it would touch
+// Blast Radius (off unless the `enabled` option is true): before a risky Bash command runs, dry-run what it would touch
 // and let the person choose Proceed or Cancel, or check an unattended allowlist.
 // Temp/scratch deletes and removal of a linked git worktree that holds no
 // uncommitted work run unasked, for unattended workers too. Branch deletion never does.
@@ -18,7 +18,9 @@ const TIP = 'Tip: run the risky git/rm command alone, as its own Bash call, with
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-export const register: Register = on => {
+// Off by default: without the `enabled` option set to true no hook is registered.
+export const register: Register = (on, options) => {
+  if (options.enabled !== true) return
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const risks = analyze(e.command)
     if (risks.length === 0) return next(e)
